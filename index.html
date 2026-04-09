@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>📍 GPS Tracker Pro</title>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+    <style>
+        *{margin:0;padding:0;box-sizing:border-box}
+        body{font-family:system-ui,-apple-system,sans-serif;background:linear-gradient(135deg,#667eea 0%,#764ba2 100%);min-height:100vh;padding:20px;color:#fff;display:flex;flex-direction:column;align-items:center}
+        .container{max-width:700px;width:100%;background:rgba(255,255,255,0.1);backdrop-filter:blur(20px);border-radius:25px;padding:30px;border:1px solid rgba(255,255,255,0.2);box-shadow:0 25px 50px rgba(0,0,0,0.3)}
+        h1{font-size:2.5rem;text-align:center;margin-bottom:10px;background:linear-gradient(45deg,#ff6b6b,#ffd93d);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+        .subtitle{font-size:1.2rem;text-align:center;opacity:0.9;margin-bottom:30px}
+        .btn-group{text-align:center;margin-bottom:30px}
+        .generate-btn{background:linear-gradient(45deg,#ff6b6b,#ff8e8e);color:white;border:none;padding:18px 40px;border-radius:50px;font-size:1.3rem;font-weight:bold;cursor:pointer;transition:all 0.3s;box-shadow:0 10px 30px rgba(255,107,107,0.4);margin:10px}
+        .generate-btn:hover{transform:translateY(-5px);box-shadow:0 20px 40px rgba(255,107,107,0.6)}
+        .link-box{margin-top:20px;padding:20px;background:rgba(0,0,0,0.3);border-radius:20px;font-family:monospace;font-size:1.1rem;word-break:break-all;display:none;text-align:center}
+        .copy-btn{background:#4ecdc4;color:white;border:none;padding:10px 25px;border-radius:25px;margin-left:15px;cursor:pointer;font-weight:bold}
+        .qr-container{margin-top:20px;display:inline-block}
+        #tracked-locations{background:rgba(0,0,0,0.3);border-radius:20px;padding:25px;margin-top:30px;display:none}
+        .location-item{background:white;color:#333;padding:20px;border-radius:15px;margin-bottom:15px;box-shadow:0 10px 30px rgba(0,0,0,0.2)}
+        .location-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:15px}
+        .location-id{font-family:monospace;background:#e3f2fd;padding:8px 15px;border-radius:20px;font-size:0.9rem}
+        .timestamp{font-size:0.9rem;opacity:0.8}
+        .coords-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:15px;margin-bottom:15px}
+        .coord-item{background:#f8f9fa;padding:15px;border-radius:10px;text-align:center}
+        .coord-label{font-weight:bold;color:#555;font-size:0.9rem;margin-bottom:5px}
+        .coord-value{font-size:1.3rem;color:#2196f3;font-family:monospace}
+        .map-container{height:350px;border-radius:15px;overflow:hidden;margin-top:20px;box-shadow:0 10px 30px rgba(0,0,0,0.3)}
+        .delete-btn{background:#ff4444;color:white;border:none;padding:8px 15px;border-radius:20px;cursor:pointer;font-size:0.9rem}
+        @media(max-width:768px){.container{padding:20px}h1{font-size:2rem}}
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📍 GPS Tracker</h1>
+        <p class="subtitle">Generate link → Victim click → Real GPS Location!</p>
+        
+        <div class="btn-group">
+            <button id="generateBtn" class="generate-btn">🎯 Generate Tracking Link</button>
+            <button id="clearAll" class="generate-btn" style="background:linear-gradient(45deg,#666,#999)">🗑️ Clear All</button>
+        </div>
+        
+        <div id="linkBox" class="link-box">
+            <div id="trackingLink"></div>
+            <button class="copy-btn" onclick="copyLink()">📋 Copy Link</button>
+            <div class="qr-container" id="qrCode"></div>
+        </div>
+        
+        <div id="trackedLocations">
+            <h3 style="margin-bottom:20px">📋 Tracked Locations</h3>
+            <div id="locationsList"></div>
+        </div>
+    </div>
+
+    <script>
+        let trackingId = null;
+        let locations = JSON.parse(localStorage.getItem('trackedLocations')) || [];
+        let map = null;
+
+        // Load saved locations
+        displayLocations();
+
+        document.getElementById('generateBtn').onclick = generateLink;
+        document.getElementById('clearAll').onclick = clearAll;
+
+        function generateLink() {
+            trackingId = 'track_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+            const url = `${window.location.origin}${window.location.pathname}?id=${trackingId}`;
+            
+            document.getElementById('trackingLink').textContent = url;
+            document.getElementById('linkBox').style.display = 'block';
+            
+            QRCode.toCanvas(document.getElementById('qrCode'), url, {width: 200});
+        }
+
+        function copyLink() {
+            navigator.clipboard.writeText(document.getElementById('trackingLink').textContent);
+            alert('✅ Link copied!');
+        }
+
+        // Listen for location data from victim page
+        window.addEventListener('message', (event) => {
+            if (event.data.type === 'gpsLocation') {
+                const locationData = event.data.data;
+                saveLocation(trackingId, locationData);
+            }
+        });
+
+        // Check if this is a tracking page load
+        const urlParams = new URLSearchParams(window.location.search);
+        if (urlParams.get('id')) {
+            requestGPSLocation(urlParams.get('id'));
+        }
+
+        function requestGPSLocation(id) {
+            // This will trigger GPS request on track.html
+            window.parent.postMessage({type: 'requestGPS', id: id}, '*');
+        }
+
+        function saveLocation(id, data) {
+            const location = {
+                id: id,
+                timestamp: new Date().toLocaleString(),
+                latitude: data.latitude,
+                longitude: data.longitude,
+                accuracy: data.accuracy,
+                altitude: data.altitude || 'N/A'
+            };
+            
+            locations.unshift(location);
+            localStorage.setItem('trackedLocations', JSON.stringify(locations.slice(0, 50))); // Keep last 50
+            displayLocations();
+        }
+
+        function displayLocations() {
+            const container = document.getElementById('locationsList');
+            if (locations.length === 0) {
+                container.innerHTML = '<p style="text-align:center;opacity:0.7">No locations tracked yet...</p>';
+                document.getElementById('trackedLocations').style.display = 'none';
+                return;
+            }
+            
+            document.getElementById('trackedLocations').style.display = 'block';
+            container.innerHTML = locations.map(loc => `
+                <div class="location-item">
+                    <div class="location-header">
+                        <span class="location-id">${loc.id}</span>
+                        <div>
+                            <span class="timestamp">${loc.timestamp}</span>
+                            <button class="delete-btn" onclick="deleteLocation('${loc.id}')">Delete</button>
+                        </div>
+                    </div>
+                    <div class="coords-grid">
+                        <div class="coord-item">
+                            <div class="coord-label">Latitude</div>
+                            <div class="coord-value">${loc.latitude}</div>
+                        </div>
+                        <div class="coord-item">
+                            <div class="coord-label">Longitude</div>
+                            <div class="coord-value">${loc.longitude}</div>
+                        </div>
+                        <div class="coord-item">
+                            <div class="coord-label">Accuracy</div>
+                            <div class="coord-value">${loc.accuracy}m</div>
+                        </div>
+                        <div class="coord-item">
+                            <div class="coord-label">Altitude</div>
+                            <div class="coord-value">${loc.altitude}</div>
+                        </div>
+                    </div>
+                    <div class="map-container" id="map-${loc.id}"></div>
+                </div>
+            `).join('');
+            
+            // Init maps for each location
+            locations.forEach(loc => initMapForLocation(loc));
+        }
+
+        function initMapForLocation(loc) {
+            const mapContainer = document.getElementById(`map-${loc.id}`);
+            if (mapContainer && !mapContainer._map) {
+                const map = L.map(mapContainer.id).setView([loc.latitude, loc.longitude], 15);
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+                L.marker([loc.latitude, loc.longitude]).addTo(map)
+                    .bindPopup(`📍 Tracked Location<br>Accuracy: ${loc.accuracy}m`);
+            }
+        }
+
+        function deleteLocation(id) {
+            locations = locations.filter(loc => loc.id !== id);
+            localStorage.setItem('trackedLocations', JSON.stringify(locations));
+            displayLocations();
+        }
+
+        function clearAll() {
+            if (confirm('Delete all locations?')) {
+                locations = [];
+                localStorage.removeItem('trackedLocations');
+                displayLocations();
+            }
+        }
+    </script>
+</body>
+</html>
